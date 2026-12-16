@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robot-handeye-calibration"
+version = "0.1.0"
+description = "Checkerboard hand-eye calibration and RealSense RGB capture"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.21", "scipy>=1.8", "opencv-python-headless>=4.5.4"]
+
+[project.optional-dependencies]
+capture = ["pyrealsense2>=2.50", "PySide6-Essentials>=6.4", "requests>=2.25"]
+xarm = ["xarm-python-sdk"]
+
+[project.scripts]
+handeye = "handeye.cli:main"
+
+[tool.setuptools]
+packages = ["handeye", "handeye.robots", "dobot_nova5", "dobot_nova5.TCP_IP_Python_V4"]
+
+[tool.setuptools.package-data]
+"dobot_nova5.TCP_IP_Python_V4" = ["files/*.json"]

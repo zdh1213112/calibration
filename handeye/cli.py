@@ -1,0 +1,69 @@
+"""Command-line interface, with optional capture dependencies loaded on demand."""
+
+import argparse
+from pathlib import Path
+
+from .robots import ROBOTS
+
+
+def solve_options(parser, legacy=False):
+    parser.add_argument("--folder", type=Path, required=not legacy, help="采集目录")
+    parser.add_argument(
+        "--type",
+        choices=["eye_in_hand", "eye_to_hand"] + (["eye_on_hand"] if legacy else []),
+        required=not legacy,
+        default="eye_to_hand",
+        help="eye_in_hand 相机随末端运动，eye_to_hand 相机固定",
+    )
+    parser.add_argument("--chess-x", type=int, default=11, help="横向内角点数 (11)")
+    parser.add_argument("--chess-y", type=int, default=8, help="纵向内角点数 (8)")
+    parser.add_argument("--chess-len", type=float, default=25, help="单格边长 mm (25)")
+    parser.add_argument("--output", type=Path, help="结果目录")
+    parser.add_argument(
+        "--debug", action="store_true", default=legacy, help="保存角点预览图"
+    )
+
+
+def run_solve(args, legacy=False):
+    from .calibration import CalibrationCY
+
+    output = args.output
+    if not legacy and output is None:
+        output = Path("outputs") / args.folder.resolve().name / args.type
+    CalibrationCY(
+        args.folder,
+        args.type,
+        args.chess_x,
+        args.chess_y,
+        args.chess_len,
+        output=output,
+        debug=args.debug,
+    ).run()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="handeye", description="棋盘格手眼标定")
+    commands = parser.add_subparsers(dest="command", required=True)
+    solve_options(commands.add_parser("solve", help="离线标定"))
+    capture = commands.add_parser("capture", help="RealSense RGB + 机械臂位姿")
+    capture.add_argument("--robot", choices=sorted(ROBOTS), required=True)
+    capture.add_argument(
+        "--address", required=True, help="控制器 IP 或 Franka 服务 URL"
+    )
+    capture.add_argument("--serial", help="RealSense 序列号")
+    capture.add_argument("--width", type=int, default=1280)
+    capture.add_argument("--height", type=int, default=720)
+    capture.add_argument("--fps", type=int, default=30)
+    capture.add_argument("--root", type=Path, default=Path("data"))
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "solve":
+            run_solve(args)
+        else:
+            from .capture import run
+
+            run(args)
+    except ImportError as exc:
+        parser.error(f"{exc}。请检查 pip install '.[capture]' 和对应的机械臂 SDK")
+    except (ValueError, RuntimeError, OSError, KeyError, SyntaxError) as exc:
+        parser.error(str(exc))

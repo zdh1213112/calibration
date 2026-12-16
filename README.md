@@ -1,49 +1,79 @@
-1. 棋盘格标定版生成网站
-https://calib.io/pages/camera-calibration-pattern-generator
+# 机械臂手眼标定
 
-2. 眼在手外验证方法
-<p align="center">
-  <img src="data/Franka.png" alt="Demo" width="80%" />
-</p>
-绘制当前的相机坐标系和基座坐标系，当前为:
-<p align="center">
-  <img src="data/eye_on_hand.png" alt="Demo" width="50%" />
-</p>
+用 RealSense 彩色图像、棋盘格和机械臂 TCP 位姿求解相机外参。可以先用仓库里的 10 组样例离线跑通，再接入设备。离线计算不依赖相机、机械臂 SDK 或图形桌面。
 
-* 找出基座坐标系下相机坐标系的值，当前状态下，是[-z,x,-y],
-* 相机坐标系需要从[x,y,z]转化为[-z,x,-y],故旋转矩阵是[0,0,-1],[1,0,0],[0,-1,0]，即RT*cam = base,
-* 同样的，对于xyz,转换时是先旋转，后平移，需要从机械臂坐标系出发，x+932,y+50,z+191,
-* 故最终的标定矩阵为[[0,0,-1,932],[1,0,0,50],[0,-1,0,191],[0,0,0,1]]
+## 1. 安装与样例
 
-3. 眼在手上验证方法
-找到任意姿态，通过get_pos获取当前的机械臂末端矩阵，如当前姿态下，RT_end_to_base = [[1,0,0],[0,-1,0],[0,0,1]]，所以末端的坐标系相对于基座，是[x,-y,-z]
-根据相对关系，可以求解出相机相对于基座的关系，是[]
-从而回到眼在手外的问题，可以计算出从末端运动到相机，该如何运动，xyz的值要从末端出发
+推荐使用 Linux 和 Python 3.10，从仓库根目录运行。使用独立环境可避免已有 OpenCV 和 Qt 包冲突。
 
-<p align="center">
-  <img src="data/eye_in_hand.png" alt="Demo" width="50%" />
-</p>
+```bash
+git clone https://github.com/zdh1213112/calibration.git
+cd calibration
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
+handeye solve --folder data/calib_20260430 --type eye_in_hand \
+  --chess-x 11 --chess-y 8 --chess-len 25
+```
 
-4. Nova 5 眼在手外标定
+预期识别 10 组，平移约为 `[-10.1, -99.2, 47.0]` mm。不同 OpenCV 版本会有小幅差异。样例用于检查流程，实际设备需要单独采集。也可以用 `python -m handeye` 代替 `handeye`。
 
-- 采集程序: `python get_data_dobot_nova5.py 192.168.5.1` #替换成你自己的真实ip 
-- 默认使用 `model/calib_franka.ui` 界面，操作方式与 `franka/jaka` 一致：
-  - `开启相机`：打开 RealSense 预览
-  - `保存数据`：保存当前 RGB 图像和 Nova 5 当前 TCP 位姿
-- 采集数据保存在 `data/calib_当天日期/`
-  - 图片: `0.png, 1.png, ...`
-  - 位姿: `xarm_data.txt`
-  - 相机内参: `calib_para.txt`
-- Nova 5 的 `GetPose()` 返回姿态是角度，采集脚本内部已自动转为弧度后再保存
-- 新采集的数据会在 `calib_para.txt` 中额外保存 `dist_coeffs`，标定脚本会优先使用真实畸变参数；旧数据如果没有该字段，会回退为零畸变模型
-- 计算标定:
-  - 眼在手外: `python cal_cali.py --folder data/calib_20260424 --type eye_to_hand --chess-x 8 --chess-y 11 --chess-len 25`
-  - 眼在手上: `python cal_cali.py --folder data/calib_20260424 --type eye_in_hand --chess-x 8 --chess-y 11 --chess-len 25`
-  - 如果不传 `--folder`，默认自动选择最新的 `data/calib_*`
-- 为兼容旧命令，`--type eye_on_hand` 会被自动视为 `eye_to_hand`，但后续建议不要再使用这个旧名字
+## 2. 确定安装方式
 
-5. Nova 5 使用前提
+| 模式 | 相机 | 棋盘格 | 输出矩阵 |
+| --- | --- | --- | --- |
+| `eye_in_hand` 眼在手上 | 固定在末端 | 固定在工作台 | RGB 相机 → TCP |
+| `eye_to_hand` 眼在手外 | 固定在外部 | 固定在末端 | RGB 相机 → 基座 |
 
-- 机械臂控制模式需切到 TCP/IP 模式
-- 当前脚本通过 `29999` 端口调用 Dashboard 接口读取 `GetPose()`
-- 如 `Tool` 或 `User` 坐标系不是默认 `0`，请先在控制器里确认当前全局坐标系设置；本脚本默认读取全局用户/工具坐标系下的 TCP 位姿
+位姿统一为 TCP 相对基座的位姿。整组采集保持工具、用户坐标系和相机安装关系一致。使用自定义用户坐标系时，计算中的基座就是该参考系。
+
+## 3. 连接设备并采集
+
+在有桌面的电脑上安装采集依赖。按实际控制器 IP 或服务地址选择一条命令。
+
+```bash
+python -m pip install -e '.[capture]'
+handeye capture --robot dobot --address 192.168.5.102
+```
+
+| 适配器 | 地址示例 | 前提 |
+| --- | --- | --- |
+| `dobot` | `192.168.5.102` | Nova 5 控制器使用 TCP/IP 模式，Dashboard 端口 29999，GetPose 返回 mm 和度 |
+| `franka` | `http://127.0.0.1:5000` | 自备 HTTP 服务，POST /getpos_euler 返回 `{"pose":[x,y,z,rx,ry,rz]}`，单位 m、rad |
+| `jaka` | `10.5.5.100` | 需要匹配系统和 Python ABI 的 jkrc.so、libjakaAPI.so。默认读取当前目录下的 model/，可设置环境变量 JAKA_SDK_DIR |
+| `xarm` | `192.168.1.200` | 另装 `python -m pip install -e '.[capture,xarm]'` |
+
+通用采集窗口只读取位姿，不发送运动指令。启动时直接预览 RGB，默认 1280×720、30 fps。多相机时指定 `--serial`，可通过 `--width`、`--height`、`--fps` 选择设备支持的模式。当前算法只用 RGB 做 PnP，不开启深度流。
+
+1. 将平整的棋盘格固定好，实测单格边长。保证每张图都能看到完整棋盘格，避免反光和模糊。
+2. 使用示教器调整姿态，等机械臂和画面稳定后点击“保存数据”。图像和位姿按顺序读取，移动中采集会产生时间误差。
+3. 建议采集 20～30 组，覆盖视野中心和边缘，绕至少两个不平行的轴做明显旋转。只平移无法求解。
+4. 记下窗口标题或终端中的目录。每次启动都会新建 `data/calib_日期_时间_微秒/`，也可用 `--root` 改存储位置。
+
+## 4. 计算和检查外参
+
+将示例路径换成本次采集目录。以下是相机安装在机械臂末端时的命令。固定相机使用 `--type eye_to_hand`。
+
+```bash
+handeye solve --folder data/calib_20260430 --type eye_in_hand \
+  --chess-x 11 --chess-y 8 --chess-len 25 --debug
+```
+
+`--chess-x` 和 `--chess-y` 是横、纵**内角点数**。例如 12×9 个方格对应 11×8 个内角点。`--chess-len` 是单格边长，单位 mm。默认值对应样例，使用 [其他标定板](docs/assets/) 时请按实物调整。
+
+默认写入 `outputs/<采集目录名>/<模式>/`。同名结果会更新，比较多组参数时用 `--output` 分开保存。
+
+- `calib_result.txt` 为逗号分隔的 4×4 齐次矩阵，左乘 RGB 光学坐标系下的列向量 `[x, y, z, 1]ᵀ`，平移和点坐标均以 mm 表示。
+- `calib_result.json` 记录矩阵、坐标变换方向、棋盘参数和有效样本编号。
+- `--debug` 生成 `debug_view/`。检查各图角点起点和方向是否对应同一个实体角点，尤其注意对称棋盘的 180° 歧义。
+
+用未参与求解的姿态验证。眼在手上时，将棋盘格角点依次转换到 TCP 和基座，同一固定角点在基座中的位置应保持一致。眼在手外时，将角点转换到基座再用当前 TCP 位姿的逆矩阵转换到末端，检查它在末端坐标系下的位置是否稳定。结果用于控制前需独立实测。
+
+## 开发与兼容
+
+- [增加机械臂适配器及数据格式](docs/adapters.md) · [历史坐标系示意图](docs/legacy.md)
+- `handeye/` 包含命令行、RealSense、采集窗口、数据保存和离线计算。机械臂适配器在 `handeye/robots/`。运行 `python -m unittest discover -s tests -v` 完成离线回归，安装采集依赖后也会运行模拟窗口测试。
+- `get_data_dobot_nova5.py`、`get_data_franka.py`、`get_data_jaka.py` 和 `data/get_data_xarm.py` 转到通用采集窗口。xArm 旧路径不再自动使能或点动。历史控制和 LeRobot 代码在 `extras/`，不参与安装。
+- `get_data_dobot_nova5_qt.py IP` 保留带运动控制的 Nova 5 采集界面。`dobot_nova5_tcp_qt.py` 为独立控制面板。这两个入口可发送运动指令，反馈端口为 30004。
+- 旧命令 `python cal_cali.py --folder 路径 --type eye_in_hand` 默认把结果和预览写回数据目录。省略目录会选择最新有位姿记录的目录，省略模式默认为眼在手外。历史别名 `eye_on_hand` 仍按 `eye_to_hand` 处理。新命令要求显式指定目录和模式。
