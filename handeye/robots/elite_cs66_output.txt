@@ -1,0 +1,8 @@
+timestamp
+actual_TCP_pose
+actual_joint_positions
+actual_joint_speeds
+actual_joint_torques
+robot_mode
+safety_status
+actual_TCP_force

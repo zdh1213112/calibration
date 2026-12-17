@@ -21,4 +21,5 @@ handeye = "handeye.cli:main"
 packages = ["handeye", "handeye.robots", "dobot_nova5", "dobot_nova5.TCP_IP_Python_V4"]
 
 [tool.setuptools.package-data]
+"handeye.robots" = ["elite_cs66_output.txt"]
 "dobot_nova5.TCP_IP_Python_V4" = ["files/*.json"]

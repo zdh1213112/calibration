@@ -47,10 +47,12 @@ def main(argv=None):
     solve_options(commands.add_parser("solve", help="离线标定"))
     commands.add_parser("cameras", help="列出 RealSense 序列号及 RGB 模式，不开流")
     capture = commands.add_parser("capture", help="RealSense RGB + 机械臂位姿")
-    capture.add_argument("--robot", choices=sorted(ROBOTS), required=True)
-    capture.add_argument(
-        "--address", required=True, help="控制器 IP 或 Franka 服务 URL"
-    )
+    pose = commands.add_parser("pose", help="只读取一次 TCP 位姿，不启动相机")
+    for command in (capture, pose):
+        command.add_argument("--robot", choices=sorted(ROBOTS), required=True)
+        command.add_argument(
+            "--address", required=True, help="控制器 IP 或 Franka 服务 URL"
+        )
     capture.add_argument("--serial", help="RealSense 序列号")
     capture.add_argument("--width", type=int, default=1280)
     capture.add_argument("--height", type=int, default=720)
@@ -70,6 +72,9 @@ def main(argv=None):
                     "  "
                     + (", ".join(map(mode_text, device.modes)) or "无 BGR8 彩色模式")
                 )
+        elif args.command == "pose":
+            with ROBOTS[args.robot](args.address) as read_pose:
+                print("TCP [x, y, z, roll, pitch, yaw] (mm, rad)", read_pose())
         elif args.command == "solve":
             run_solve(args)
         else:

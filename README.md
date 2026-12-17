@@ -38,9 +38,34 @@ handeye capture --robot dobot --address 192.168.5.102
 | 适配器 | 地址示例 | 前提 |
 | --- | --- | --- |
 | `dobot` | `192.168.5.102` | Nova 5 控制器使用 TCP/IP 模式，Dashboard 端口 29999，GetPose 返回 mm 和度 |
+| [`elite-cs66`](#elite-cs66) | `192.168.1.200` | 安装子模块 libpyelite，控制器 RTSI 端口 30004 可达 |
 | `franka` | `http://127.0.0.1:5000` | 自备 HTTP 服务，POST /getpos_euler 返回 `{"pose":[x,y,z,rx,ry,rz]}`，单位 m、rad |
 | `jaka` | `10.5.5.100` | 需要匹配系统和 Python ABI 的 jkrc.so、libjakaAPI.so。默认读取当前目录下的 model/，可设置环境变量 JAKA_SDK_DIR |
 | `xarm` | `192.168.1.200` | 另装 `python -m pip install -e '.[capture,xarm]'` |
+
+### Elite CS66
+
+从仓库根目录、已激活的虚拟环境中运行。使用 Linux、Python 3.10～3.13、CMake ≥ 3.18 和 C++17 编译器。仅 CS66 需要编译此 SDK。主仓库锁定了 `third_party/libpyelite` 的版本，下面的 Git 命令也会用 HTTPS 拉取它的嵌套 SDK。
+
+```bash
+git -c 'url.https://github.com/.insteadOf=git@github.com:' submodule update --init --recursive third_party/libpyelite
+python -m pip install -e '.[capture]'
+python -m pip install ./third_party/libpyelite
+```
+
+先将示例 IP 换成控制器的实际地址，在机械臂静止时读取一次实际 TCP，核对示教器上基座坐标系下的位置和姿态。再启动通用采集窗口。
+
+```bash
+export ELITE_IP=192.168.1.200
+handeye pose --robot elite-cs66 --address "$ELITE_IP"
+handeye capture --robot elite-cs66 --address "$ELITE_IP"
+```
+
+- `pose` 不启动相机。两个命令都只订阅 RTSI 输出，不使能、不调整工具、不发送运动命令。保存时若 0.5 秒内没有新的有效反馈，则跳过该次保存。
+- **基座与法兰**：控制器返回活动 TCP 在基座下的位姿。若需要相机相对法兰的外参，在采集前确认活动工具相对法兰的位置和旋转偏移均为零。否则眼在手上标定结果为相机相对该 TCP 的外参。整组数据保持工具设置不变。
+- 返回顺序为 `[x, y, z, roll, pitch, yaw]`。适配器将米换算为毫米，RPY 保持弧度，旋转顺序为 `Rz @ Ry @ Rx`。本项目直接使用控制器欧拉角，不经过运动规划器的旋转向量转换。
+- 若已加载 ROS，出现 `libpinocchio` 或 `undefined symbol` 错误，请在未加载 ROS 的终端激活环境，或在上述命令前加 `env -u LD_LIBRARY_PATH -u PYTHONPATH`。这样只影响当前命令。
+- 安装后可用 `TEST_ELITE_RTSI=1 python -m unittest discover -s tests -p test_elite_loopback.py -v` 验证真实 SDK 与本机模拟控制器的连接。此测试需要本机回环端口 30004 空闲，不访问外部设备。
 
 ### 选择 RealSense
 
