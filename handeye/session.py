@@ -9,7 +9,7 @@ import numpy as np
 
 
 class Session:
-    def __init__(self, intrinsics, root="data"):
+    def __init__(self, intrinsics, root="data", *, camera=None):
         self.path = Path(root) / datetime.now().strftime("calib_%Y%m%d_%H%M%S_%f")
         self.path.mkdir(parents=True, exist_ok=False)
         self.lock = Lock()
@@ -19,6 +19,12 @@ class Session:
             key: getattr(intrinsics, key)
             for key in ("fx", "fy", "ppx", "ppy", "width", "height")
         }
+        if camera is not None:
+            fields.update(
+                camera_model=camera.name,
+                camera_serial=camera.serial,
+                fps=camera.mode[2],
+            )
         fields["angle_unit"] = "rad"
         fields["dist_coeffs"] = ",".join(map(str, intrinsics.coeffs))
         (self.path / "calib_para.txt").write_text(

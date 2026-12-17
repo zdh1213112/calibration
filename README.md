@@ -4,11 +4,9 @@
 
 ## 1. 安装与样例
 
-推荐使用 Linux 和 Python 3.10，从仓库根目录运行。使用独立环境可避免已有 OpenCV 和 Qt 包冲突。
+推荐使用 Linux 和 Python 3.10。通过当前仓库页面的「Code」按钮复制克隆地址，用 `git clone` 克隆后进入仓库根目录。使用独立环境可避免已有 OpenCV 和 Qt 包冲突。
 
 ```bash
-git clone https://github.com/zdh1213112/calibration.git
-cd calibration
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -44,12 +42,28 @@ handeye capture --robot dobot --address 192.168.5.102
 | `jaka` | `10.5.5.100` | 需要匹配系统和 Python ABI 的 jkrc.so、libjakaAPI.so。默认读取当前目录下的 model/，可设置环境变量 JAKA_SDK_DIR |
 | `xarm` | `192.168.1.200` | 另装 `python -m pip install -e '.[capture,xarm]'` |
 
-通用采集窗口只读取位姿，不发送运动指令。启动时直接预览 RGB，默认 1280×720、30 fps。多相机时指定 `--serial`，可通过 `--width`、`--height`、`--fps` 选择设备支持的模式。当前算法只用 RGB 做 PnP，不开启深度流。
+### 选择 RealSense
+
+可在接入机械臂前单独检查相机。下列命令只列出设备型号、序列号和 SDK 提供的 BGR8 彩色模式，不开流。
+
+```bash
+handeye cameras
+```
+
+通用采集窗口和 Nova 5 专用控制面板共用相机选择栏。通用窗口只读取机械臂位姿，不发送运动指令。采集只使用 RGB，默认 1280×720、30 fps。
+
+- **未检测到设备**时，检查 USB 连接并点击“刷新设备”。相机未开启时无法保存。
+- **只有一台**且支持请求的模式时自动开启。模式不支持时从下拉框选择可用的分辨率和帧率，再点击“开启相机”。
+- **多台设备**按序列号选择。也可用 `handeye capture --robot dobot --address 192.168.5.102 --serial 你的序列号` 或 `python get_data_dobot_nova5_qt.py 192.168.5.102 --serial 你的序列号` 直接指定。通用命令还支持 `--width`、`--height` 和 `--fps`。
+- **换相机或模式**前先点“关闭相机”。重新开流会建立新的采集目录。设备断开或预览连续 3 秒无帧时会停止采集，重新插入后点击“刷新设备”。程序优先恢复上一次选择的序列号和模式，找不到时等待手动选择。
+- `calib_para.txt` 和求解后的 `calib_result.json` 包含实际开流的型号、序列号、分辨率及帧率。旧数据缺少这些字段仍可计算。
+
+### 采集步骤
 
 1. 将平整的棋盘格固定好，实测单格边长。保证每张图都能看到完整棋盘格，避免反光和模糊。
 2. 使用示教器调整姿态，等机械臂和画面稳定后点击“保存数据”。图像和位姿按顺序读取，移动中采集会产生时间误差。
 3. 建议采集 20～30 组，覆盖视野中心和边缘，绕至少两个不平行的轴做明显旋转。只平移无法求解。
-4. 记下窗口标题或终端中的目录。每次启动都会新建 `data/calib_日期_时间_微秒/`，也可用 `--root` 改存储位置。
+4. 记下相机栏或终端中的目录。每次成功开流都会新建 `data/calib_日期_时间_微秒/`，也可用 `--root` 改存储位置。
 
 ## 4. 计算和检查外参
 

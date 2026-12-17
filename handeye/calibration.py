@@ -125,6 +125,13 @@ class CalibrationCY:
             or dist.size not in (4, 5, 8, 12, 14)
         ):
             raise ValueError("相机内参或畸变系数无效")
+        self.camera_info = {
+            k: data[k] for k in ("camera_model", "camera_serial") if k in data
+        }
+        if self.camera_info:
+            self.camera_info.update(
+                {k: int(data[k]) for k in ("width", "height", "fps") if k in data}
+            )
         self.angle_unit = data.get("angle_unit", "auto")
         if self.angle_unit not in ("rad", "deg", "auto"):
             raise ValueError("angle_unit 应为 rad 或 deg")
@@ -194,6 +201,8 @@ class CalibrationCY:
             indices=[p[0] for p in pairs],
             matrix=result.tolist(),
         )
+        if self.camera_info:
+            report["camera"] = self.camera_info
         self.output.mkdir(parents=True, exist_ok=True)
         np.savetxt(self.output / "calib_result.txt", result, delimiter=",", fmt="%.6f")
         (self.output / "calib_result.json").write_text(

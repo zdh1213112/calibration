@@ -45,6 +45,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="handeye", description="棋盘格手眼标定")
     commands = parser.add_subparsers(dest="command", required=True)
     solve_options(commands.add_parser("solve", help="离线标定"))
+    commands.add_parser("cameras", help="列出 RealSense 序列号及 RGB 模式，不开流")
     capture = commands.add_parser("capture", help="RealSense RGB + 机械臂位姿")
     capture.add_argument("--robot", choices=sorted(ROBOTS), required=True)
     capture.add_argument(
@@ -57,7 +58,19 @@ def main(argv=None):
     capture.add_argument("--root", type=Path, default=Path("data"))
     args = parser.parse_args(argv)
     try:
-        if args.command == "solve":
+        if args.command == "cameras":
+            from .camera import list_devices, mode_text
+
+            devices = list_devices()
+            if not devices:
+                print("未检测到 RealSense 相机")
+            for device in devices:
+                print(f"{device.name} · SN {device.serial}")
+                print(
+                    "  "
+                    + (", ".join(map(mode_text, device.modes)) or "无 BGR8 彩色模式")
+                )
+        elif args.command == "solve":
             run_solve(args)
         else:
             from .capture import run

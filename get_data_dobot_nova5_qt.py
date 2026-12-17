@@ -1,12 +1,10 @@
 """Nova 5 专用控制面板。只读采集请使用 handeye capture。"""
 
+import argparse
 import sys
-import threading as th
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtUiTools
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
     QApplication,
     QDoubleSpinBox,
@@ -25,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from dobot_nova5.TCP_IP_Python_V4.dobot_api import DobotApiDashboard
-from handeye.camera import RealSense
+from handeye.capture import CameraPanel
 from handeye.robots.dobot import parse_pose
 from handeye.robots.dobot_feedback import (
     JOINT_AXES,
@@ -38,25 +36,21 @@ from handeye.robots.dobot_feedback import (
     parse_robot_mode,
     validate_socket,
 )
-from handeye.session import Session
 
 
 class QtCY(QMainWindow):
     textWritten = QtCore.Signal(str)
 
-    def __init__(self, robot_ip="192.168.5.102"):
+    def __init__(self, robot_ip="192.168.5.102", serial=None):
         super().__init__()
         self.robot_ip = robot_ip
         self.dashboard_port = 29999
         self.feedback_port = 30004
-        self.start_cam = False
-        self.saving = th.Lock()
         self.current_robot_mode = None
         self.current_tcp_pose = [0.0] * 6
         self.current_joint_pose = [0.0] * 6
         self.coord_type = "user"
         self.feedback_thread = None
-        self.camera_timer = None
 
         self.pose_display_edits = {}
         self.joint_display_edits = {}
@@ -64,11 +58,15 @@ class QtCY(QMainWindow):
         self.jog_buttons = []
 
         self.robot_init()
-        self.camera = RealSense()
-        self.session = Session(self.camera.intrinsics)
         self.qt_init()
-        print(f"采集目录 {self.session.path}")
         self.control_init()
+        self.panel = CameraPanel(
+            self.ui.label,
+            self.ui.pushButton_2,
+            lambda: parse_pose(self.dashboard.GetPose()),
+            serial=serial,
+        )
+        self.ui.centralwidget.layout().insertWidget(0, self.panel)
         self.start_feedback()
 
     def qt_init(self):
@@ -76,11 +74,7 @@ class QtCY(QMainWindow):
             str(Path(__file__).resolve().parent / "model/calib_franka.ui")
         )
         self.ui.resize(1580, 900)
-        self.ui.pushButton.clicked.connect(lambda: self.button_multi(msg="open_cam"))
-        self.ui.pushButton_2.clicked.connect(lambda: self.button_multi(msg="save_data"))
-        self.camera_timer = QTimer(self.ui)
-        self.camera_timer.setInterval(33)
-        self.camera_timer.timeout.connect(self.update_camera_frame)
+        self.ui.pushButton.hide()
 
         self.textWritten.connect(self.outputWritten)
         sys.stdout = self
@@ -280,50 +274,6 @@ class QtCY(QMainWindow):
         self.feedback_thread.message.connect(lambda text: print(text))
         self.feedback_thread.start()
 
-    def button_multi(self, msg):
-        if msg == "open_cam":
-            self.start_cam = not self.start_cam
-            if self.start_cam:
-                self.ui.pushButton.setText("关闭相机")
-                self.camera_timer.start()
-            else:
-                self.camera_timer.stop()
-                self.ui.pushButton.setText("开启相机")
-                self.ui.label.clear()
-        elif self.saving.acquire(blocking=False):
-            try:
-                frame = self.camera.read()
-                th.Thread(target=self.save_frame, args=(frame,), daemon=True).start()
-            except Exception as exc:
-                self.saving.release()
-                print(f"采集失败 {exc}")
-
-    def save_frame(self, frame):
-        try:
-            path = self.session.save(frame, parse_pose(self.dashboard.GetPose()))
-            print(f"已保存 {path}")
-        except Exception as exc:
-            print(f"保存失败 {exc}")
-        finally:
-            self.saving.release()
-
-    def update_camera_frame(self):
-        if not self.start_cam:
-            return
-        try:
-            img = self.camera.read(wait=False)
-            if img is None:
-                return
-            h, w, ch = img.shape
-            self.ui.label.setPixmap(
-                QtGui.QPixmap.fromImage(QImage(img, w, h, ch * w, QImage.Format_BGR888))
-            )
-        except Exception as exc:
-            print(f"相机刷新失败: {exc}")
-            self.start_cam = False
-            self.camera_timer.stop()
-            self.ui.pushButton.setText("开启相机")
-
     def handle_feedback(self, data: dict):
         self.current_robot_mode = data["robot_mode"]
         self.current_tcp_pose = data["tcp_pose"]
@@ -503,9 +453,6 @@ class QtCY(QMainWindow):
         self.textWritten.emit(str(text))
 
     def cleanup(self):
-        self.start_cam = False
-        if self.camera_timer is not None:
-            self.camera_timer.stop()
         try:
             self.stop_jog()
         except Exception:
@@ -513,10 +460,7 @@ class QtCY(QMainWindow):
         if self.feedback_thread is not None:
             self.feedback_thread.stop()
             self.feedback_thread = None
-        try:
-            self.camera.close()
-        except Exception:
-            pass
+        self.panel.shutdown()
         try:
             self.dashboard.close()
         except Exception:
@@ -531,10 +475,13 @@ class QtCY(QMainWindow):
 
 
 if __name__ == "__main__":
-    robot_ip = sys.argv[1] if len(sys.argv) > 1 else "192.168.5.102"
+    parser = argparse.ArgumentParser(description="Nova 5 手眼标定控制面板")
+    parser.add_argument("robot_ip", nargs="?", default="192.168.5.102")
+    parser.add_argument("--serial", help="RealSense 序列号")
+    args = parser.parse_args()
     app = QApplication(sys.argv)
     try:
-        q = QtCY(robot_ip=robot_ip)
+        q = QtCY(robot_ip=args.robot_ip, serial=args.serial)
     except Exception as exc:
         print(f"初始化失败: {exc}")
         sys.exit(1)
