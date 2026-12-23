@@ -179,8 +179,6 @@ class CaptureWorkspace(QWidget):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(action)
-        self.update_selection()
-        self.update_progress()
 
     def sidebar(self):
         card = QWidget()
@@ -238,6 +236,8 @@ class CaptureWorkspace(QWidget):
 
     def attach(self, panel):
         self.panel = panel
+        self.update_selection()
+        self.update_progress()
         self.layout_main.insertWidget(0, panel)
         panel.opened.connect(self.open_session)
         panel.disconnected.connect(self.disconnect_view)
@@ -283,10 +283,7 @@ class CaptureWorkspace(QWidget):
     def stop(self):
         self.timer.stop()
         self.work.shutdown(wait=True, cancel_futures=True)
-        for index, task in list(self.analysis.items()):
-            del self.analysis[index]
-            if not task.cancelled():
-                self.finish_sample(index, task)
+        self.collect_samples()
 
     def closeEvent(self, event):
         self.panel.shutdown()
@@ -371,17 +368,17 @@ class CaptureWorkspace(QWidget):
                 self.quality.setText("预览检测失败")
                 self.quality.setToolTip(str(exc))
                 self.hint.setText("可继续保存原图")
+        self.collect_samples()
+        if self.solving and self.solving.done():
+            self.finish_solve()
+        self.solve.setEnabled(self.can_solve())
+
+    def collect_samples(self):
         for index, task in list(self.analysis.items()):
             if task.done():
                 del self.analysis[index]
-                self.finish_sample(index, task)
-        if self.solving and self.solving.done():
-            self.finish_solve()
-        self.solve.setEnabled(
-            len(self.samples) > len(self.excluded)
-            and not self.solving
-            and not self.panel.pending
-        )
+                if not task.cancelled():
+                    self.finish_sample(index, task)
 
     def show_pose(self, raw):
         pose = np.asarray(raw, dtype=float)
@@ -515,7 +512,7 @@ class CaptureWorkspace(QWidget):
         )
         self.progress.setMaximum(self.goal.value())
         self.progress.setValue(min(kept, self.goal.value()))
-        self.solve.setEnabled(bool(kept) and not self.solving)
+        self.solve.setEnabled(self.can_solve())
 
     def update_selection(self):
         index = self.history.currentRow()
@@ -558,8 +555,15 @@ class CaptureWorkspace(QWidget):
         dialog.exec()
         dialog.deleteLater()
 
+    def can_solve(self):
+        return (
+            len(self.samples) > len(self.excluded)
+            and self.solving is None
+            and self.panel.pending is None
+        )
+
     def start_solve(self):
-        if self.panel.pending or self.solving or not self.samples or not self.persist():
+        if not self.can_solve() or not self.persist():
             return
         mode = self.mode.currentData()
         self.output = Path("outputs") / self.session.path.name / mode

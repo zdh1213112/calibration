@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -18,7 +17,7 @@ from PySide6.QtWidgets import (
 from .camera import DEFAULT_MODE, RealSense, list_devices, mode_text
 from .robots import ROBOTS
 from .session import Session
-from .workspace import CaptureWorkspace
+from .workspace import CaptureWorkspace, pixmap
 
 
 def open_camera(serial, mode, root):
@@ -225,10 +224,8 @@ class CameraPanel(QWidget):
             if self.custom_preview:
                 self.frame_ready.emit(frame)
                 return
-            h, w, _ = frame.shape
-            image = QImage(frame.data, w, h, frame.strides[0], QImage.Format_BGR888)
             self.preview.setPixmap(
-                QPixmap.fromImage(image).scaled(self.preview.size(), Qt.KeepAspectRatio)
+                pixmap(frame).scaled(self.preview.size(), Qt.KeepAspectRatio)
             )
         except Exception as exc:
             self.disconnect_camera(f"相机断开：{exc}。重新连接后请刷新设备。")

@@ -22,6 +22,3 @@ try:
 except ModuleNotFoundError:
     # 允许只使用 TCP_IP_Python_V4 轻量接口时跳过 lerobot 相关依赖。
     pass
-# from .config_dobot_nova5 import ControlMode  # noqa: F401
-# from .config_dobot_nova5 import DobotNova5Config  # noqa: F401
-# from .dobot_nova5 import DobotNova5  # noqa: F401
