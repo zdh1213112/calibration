@@ -4,18 +4,20 @@
 
 ## 1. 安装与样例
 
-推荐使用 Linux 和 Python 3.10。通过当前仓库页面的「Code」按钮复制克隆地址，用 `git clone` 克隆后进入仓库根目录。使用独立环境可避免已有 OpenCV 和 Qt 包冲突。
+推荐使用 Linux 和 Conda 或 Mamba。克隆仓库后进入根目录，首次运行时用 `environment.yml` 创建 Python 3.12 环境，再在该环境中安装项目。使用 Mamba 时可将下面的 `conda` 换成 `mamba`。
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
+conda env create -f environment.yml
+conda run -n robot-handeye bash scripts/install_conda_hooks.sh
+conda activate robot-handeye
 python -m pip install -e .
 handeye solve --folder data/calib_20260430 --type eye_in_hand \
   --chess-x 11 --chess-y 8 --chess-len 25
 ```
 
 预期识别 10 组，平移约为 `[-10.1, -99.2, 47.0]` mm。不同 OpenCV 版本会有小幅差异。样例用于检查流程，实际设备需要单独采集。也可以用 `python -m handeye` 代替 `handeye`。
+
+以后打开新终端只需 `conda activate robot-handeye`。也可用 `conda run -n robot-handeye handeye --help` 直接执行。环境激活时会禁用用户级 Python 包，并临时清空 `PYTHONPATH` 和 `LD_LIBRARY_PATH`，避免 ROS 的 Python 包和 Pinocchio 库干扰标定。执行 `conda deactivate` 后恢复原设置。
 
 ## 2. 确定安装方式
 
