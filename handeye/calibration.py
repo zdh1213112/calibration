@@ -8,6 +8,9 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .board import detect
+from .records import read_capture
+
 
 def solve_handeye(robot, board, mode):
     """Inputs are TCP → base and board → RGB homogeneous matrices."""
@@ -143,12 +146,14 @@ class CalibrationCY:
     def observations(self):
         poses = self.get_file_data(self.folder_address / "xarm_data.txt")
         matrix, dist = self.load_camera_intrinsics()
-        x, y = self.chess_x, self.chess_y
-        points = np.zeros((x * y, 3), np.float32)
-        points[:, :2] = np.mgrid[0:x, 0:y].T.reshape(-1, 2) * self.chess_len
+        self.capture = read_capture(self.folder_address)
+        excluded = set(self.capture.get("excluded", []))
+        self.errors = []
+        pattern = self.chess_x, self.chess_y, self.chess_len
         files = [p for p in self.folder_address.glob("*.png") if p.stem.isdecimal()]
-        criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 100, 0.001)
         for path in sorted(files, key=lambda p: int(p.stem)):
+            if int(path.stem) in excluded:
+                continue
             if path.stem not in poses:
                 print(f"跳过 {path.name}，缺少位姿")
                 continue
@@ -160,22 +165,15 @@ class CalibrationCY:
                 self.size = image.shape[:2]
             if self.size != image.shape[:2]:
                 raise ValueError(f"{path} 分辨率与本组数据不一致")
-            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            ok, corners = cv2.findChessboardCorners(gray, (x, y))
-            if not ok:
-                print(f"跳过 {path.name}，没有找到棋盘格")
+            found = detect(image, pattern, matrix, dist)
+            if found is None:
+                print(f"跳过 {path.name}，未能求解棋盘格位姿")
                 continue
-            corners = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), criteria)
-            ok, r, t = cv2.solvePnP(points, corners, matrix, dist)
-            if not ok:
-                print(f"跳过 {path.name}，PnP 失败")
-                continue
-            board = np.eye(4)
-            board[:3, :3] = cv2.Rodrigues(r)[0]
-            board[:3, 3] = t.ravel()
+            self.errors.append(found.rms)
+            board = found.transform
             if self.debug_path:
                 self.debug_path.mkdir(parents=True, exist_ok=True)
-                cv2.drawChessboardCorners(image, (x, y), corners, True)
+                found.draw(image, pattern, matrix, dist)
                 if not cv2.imwrite(str(self.debug_path / f"vis_{path.name}"), image):
                     raise OSError("角点预览保存失败")
             yield (
@@ -201,6 +199,28 @@ class CalibrationCY:
             indices=[p[0] for p in pairs],
             matrix=result.tolist(),
         )
+        # A stationary board should have a constant transform in base (or TCP
+        # for an external camera). These are in-sample residuals, not accuracy.
+        fixed = np.stack(
+            [
+                (arm if self.calib_type == "eye_in_hand" else np.linalg.inv(arm))
+                @ result
+                @ board
+                for _, arm, board in pairs
+            ]
+        )
+        offsets = fixed[:, :3, 3] - fixed[:, :3, 3].mean(axis=0)
+        rotations = Rotation.from_matrix(fixed[:, :3, :3])
+        angles = (rotations.mean().inv() * rotations).magnitude()
+        report["reprojection_rms_px"] = float(np.sqrt(np.mean(np.square(self.errors))))
+        report["translation_rms_mm"] = float(
+            np.sqrt(np.mean(np.sum(offsets**2, axis=1)))
+        )
+        report["rotation_rms_deg"] = float(np.rad2deg(np.sqrt(np.mean(angles**2))))
+        if self.capture:
+            report["capture"] = {
+                k: v for k, v in self.capture.items() if k != "samples"
+            }
         if self.camera_info:
             report["camera"] = self.camera_info
         self.output.mkdir(parents=True, exist_ok=True)

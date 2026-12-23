@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .camera import DEFAULT_MODE, RealSense, list_devices, mode_text
 from .robots import ROBOTS
 from .session import Session
+from .workspace import CaptureWorkspace
 
 
 def open_camera(serial, mode, root):
@@ -32,17 +33,25 @@ def open_camera(serial, mode, root):
 class CameraPanel(QWidget):
     """Serialize SDK operations without blocking Qt during discovery or startup."""
 
+    opened = Signal(object)
+    disconnected = Signal()
+    recorded = Signal(object)
+    stopping = Signal()
+    frame_ready = Signal(object)
+
     def __init__(
         self,
         preview,
         save_button,
         read_pose,
         *,
+        custom_preview=False,
         root="data",
         serial=None,
         mode=DEFAULT_MODE,
     ):
         super().__init__()
+        self.custom_preview = custom_preview
         self.preview = preview
         self.save_button = save_button
         self.read_pose = read_pose
@@ -160,6 +169,7 @@ class CameraPanel(QWidget):
     def connected(self, result):
         self.camera, self.session = result
         self.last_frame = monotonic()
+        self.opened.emit(self.session)
         self.status.setText(f"采集目录 {self.session.path} · 请在机械臂静止后保存")
         print(
             f"{self.camera.name} SN {self.serial} · {mode_text(self.mode)} · {self.session.path}"
@@ -169,6 +179,7 @@ class CameraPanel(QWidget):
         camera = self.camera
         self.camera = self.session = None
         self.preview.clear()
+        self.disconnected.emit()
         self.status.setText(message)
         self.submit(camera.close, lambda _: None)
 
@@ -178,11 +189,17 @@ class CameraPanel(QWidget):
 
     def snapshot(self, camera, session):
         frame = camera.read()
-        return session.save(frame, self.read_pose())
+        start = monotonic()
+        pose = self.read_pose()
+        elapsed = (monotonic() - start) * 1000
+        path = session.save(frame, pose)
+        return path, frame, pose, elapsed
 
-    def saved(self, path):
+    def saved(self, result):
+        path = result[0]
         self.last_frame = monotonic()
         self.status.setText(f"已保存 {path}")
+        self.recorded.emit(result)
 
     def tick(self):
         if self.pending:
@@ -205,6 +222,9 @@ class CameraPanel(QWidget):
                     raise RuntimeError("连续 3 秒未收到画面")
                 return
             self.last_frame = monotonic()
+            if self.custom_preview:
+                self.frame_ready.emit(frame)
+                return
             h, w, _ = frame.shape
             image = QImage(frame.data, w, h, frame.strides[0], QImage.Format_BGR888)
             self.preview.setPixmap(
@@ -221,6 +241,9 @@ class CameraPanel(QWidget):
             self.pending = None
             if callback == self.connected and future.exception() is None:
                 self.camera, _ = future.result()
+            elif callback == self.saved and future.exception() is None:
+                self.saved(future.result())
+        self.stopping.emit()
         if self.camera is not None:
             try:
                 self.camera.close()
@@ -229,18 +252,13 @@ class CameraPanel(QWidget):
             self.camera = None
 
 
-class CaptureWindow(QWidget):
-    def __init__(self, read_pose, **options):
-        super().__init__()
-        self.setWindowTitle("手眼标定 · RealSense")
-        layout = QVBoxLayout(self)
-        self.preview = QLabel()
-        self.preview.setFixedSize(960, 540)
-        self.preview.setAlignment(Qt.AlignCenter)
-        save = QPushButton("保存数据")
-        self.panel = CameraPanel(self.preview, save, read_pose, **options)
-        for widget in (self.panel, self.preview, save):
-            layout.addWidget(widget)
+class CaptureWindow(CaptureWorkspace):
+    def __init__(self, read_pose, *, robot="", address="", **options):
+        super().__init__(robot, address)
+        panel = CameraPanel(
+            self.preview, self.save, read_pose, custom_preview=True, **options
+        )
+        self.attach(panel)
 
 
 def run(args):
@@ -248,6 +266,8 @@ def run(args):
     with ROBOTS[args.robot](args.address) as read_pose:
         window = CaptureWindow(
             read_pose,
+            robot=args.robot,
+            address=args.address,
             root=args.root,
             serial=args.serial,
             mode=(args.width, args.height, args.fps),

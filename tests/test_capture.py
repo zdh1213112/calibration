@@ -153,3 +153,72 @@ class CaptureTests(unittest.TestCase):
         self.assertIn("busy", panel.status.text())
         self.assertTrue(panel.refresh_button.isEnabled())
         self.assertFalse(panel.save_button.isEnabled())
+
+    def test_advisories_never_filter_saved_images(self):
+        from handeye.records import read_capture
+
+        panel = self.start([A])
+        w = self.window
+        w.timer.stop()
+        w.tool.setCurrentIndex(1)
+        w.rotation.setCurrentIndex(1)
+        w.center.setChecked(True)
+        self.pose.return_value = [1, 2, 3, 0, 0, np.pi / 2]
+        w.show_pose([10, 20, 30, 0, 0, 0])
+        w.show_pose(self.pose.return_value)
+        self.assertIn("变化", w.motion.text())
+        self.assertIn("90.00°", w.pose.text())
+        panel.tick()
+        self.assertGreater(w.preview.pixmap().height(), w.preview.pixmap().width())
+        for i in range(2):
+            panel.save_button.click()
+            self.finish()
+            w.analysis[i].result(timeout=3)
+            w.poll()
+            w.show_pose(self.pose.return_value)
+            self.assertIn("接近", w.motion.text())
+            self.assertIn("未识别", w.history.item(i).text())
+            self.assertFalse(cv2.imread(str(panel.session.path / f"{i}.png")).any())
+        folder = panel.session.path
+        w.undo()
+        record = read_capture(folder)
+        self.assertEqual(record["mode"], "eye_in_hand")
+        self.assertEqual(record["tool_note"], "Tool 0")
+        self.assertEqual(record["samples"][0]["pose"][-1], np.pi / 2)
+        self.assertEqual(record["excluded"], [1])
+        self.assertTrue((folder / "1.png").exists())
+        self.assertEqual(len((folder / "xarm_data.txt").read_text().splitlines()), 2)
+        w.omit.click()
+        self.assertEqual(read_capture(folder)["excluded"], [])
+        w.solve.click()
+        self.assertIsInstance(w.solving.exception(timeout=3), ValueError)
+        w.poll()
+        self.assertIn("至少需要", w.notice.text())
+        self.assertTrue(panel.save_button.isEnabled())
+
+    def test_reconnect_clears_history_and_pending_detection(self):
+        panel = self.start([A])
+        panel.save_button.click()
+        self.finish()
+        old = panel.session.path
+        panel.toggle.click()
+        self.finish()
+        panel.toggle.click()
+        self.finish()
+        self.assertNotEqual(panel.session.path, old)
+        self.assertEqual(self.window.history.count(), 0)
+        self.assertEqual(self.window.analysis, {})
+        self.assertTrue(self.window.settings.isEnabled())
+        self.assertTrue((old / "capture.json").exists())
+
+    def test_close_during_snapshot_keeps_settings(self):
+        from handeye.records import read_capture
+
+        panel = self.start([A])
+        folder = panel.session.path
+        self.window.mode.setCurrentIndex(1)
+        self.window.square.setValue(17.5)
+        panel.save_button.click()
+        panel.shutdown()
+        self.assertEqual(read_capture(folder)["board"], [11, 8, 17.5])
+        self.assertEqual(read_capture(folder)["mode"], "eye_to_hand")

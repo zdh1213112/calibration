@@ -15,9 +15,18 @@ def solve_options(parser, legacy=False):
         default="eye_to_hand",
         help="eye_in_hand 相机随末端运动，eye_to_hand 相机固定",
     )
-    parser.add_argument("--chess-x", type=int, default=11, help="横向内角点数 (11)")
-    parser.add_argument("--chess-y", type=int, default=8, help="纵向内角点数 (8)")
-    parser.add_argument("--chess-len", type=float, default=25, help="单格边长 mm (25)")
+    parser.add_argument(
+        "--chess-x", type=int, default=11 if legacy else None, help="横向内角点数 (11)"
+    )
+    parser.add_argument(
+        "--chess-y", type=int, default=8 if legacy else None, help="纵向内角点数 (8)"
+    )
+    parser.add_argument(
+        "--chess-len",
+        type=float,
+        default=25 if legacy else None,
+        help="单格边长 mm (25)",
+    )
     parser.add_argument("--output", type=Path, help="结果目录")
     parser.add_argument(
         "--debug", action="store_true", default=legacy, help="保存角点预览图"
@@ -26,16 +35,26 @@ def solve_options(parser, legacy=False):
 
 def run_solve(args, legacy=False):
     from .calibration import CalibrationCY
+    from .records import read_capture
 
+    capture = read_capture(args.folder) if args.folder and not legacy else {}
+    board = capture.get("board", [11, 8, 25])
+    if (
+        not isinstance(board, list)
+        or len(board) != 3
+        or any(type(v) is not int for v in board[:2])
+        or not isinstance(board[2], (int, float))
+    ):
+        raise ValueError("capture.json 中棋盘格参数无效")
     output = args.output
     if not legacy and output is None:
         output = Path("outputs") / args.folder.resolve().name / args.type
     CalibrationCY(
         args.folder,
         args.type,
-        args.chess_x,
-        args.chess_y,
-        args.chess_len,
+        args.chess_x if args.chess_x is not None else board[0],
+        args.chess_y if args.chess_y is not None else board[1],
+        args.chess_len if args.chess_len is not None else board[2],
         output=output,
         debug=args.debug,
     ).run()

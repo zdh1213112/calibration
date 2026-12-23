@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 
 from handeye.calibration import CalibrationCY, solve_handeye
 from handeye.cli import main
+from handeye.records import write_capture
 from handeye.robots.dobot import parse_pose
 from handeye.session import Session
 
@@ -62,10 +63,46 @@ class CalibrationTests(unittest.TestCase):
             report = json.loads((Path(tmp) / "calib_result.json").read_text())
             self.assertEqual(report["indices"], list(range(10)))
             self.assertEqual(report["transform"], "rgb_to_tcp")
+            self.assertLess(report["reprojection_rms_px"], 1)
+            for name in ("rotation_rms_deg", "translation_rms_mm"):
+                self.assertTrue(np.isfinite(report[name]))
             reference = np.loadtxt(folder / "calib_result.txt", delimiter=",")
             result = np.loadtxt(Path(tmp) / "calib_result.txt", delimiter=",")
             np.testing.assert_allclose(result[:3, 3], reference[:3, 3], atol=0.1)
             np.testing.assert_allclose(result[:3, :3], reference[:3, :3], atol=0.001)
+
+    def test_saved_board_and_exclusions(self):
+        folder = Path(__file__).resolve().parents[1] / "data/calib_20260430"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path in folder.iterdir():
+                if path.suffix == ".png" or path.name in (
+                    "xarm_data.txt",
+                    "calib_para.txt",
+                ):
+                    (root / path.name).symlink_to(path)
+            write_capture(
+                root, dict(board=[11, 8, 22.5], excluded=[1, 3], tool_note="Tool 0")
+            )
+            options = [
+                "solve",
+                "--folder",
+                tmp,
+                "--type",
+                "eye_in_hand",
+                "--output",
+                tmp,
+            ]
+            main(options)
+            report = json.loads((root / "calib_result.json").read_text())
+            self.assertEqual(report["indices"], [0, 2, 4, 5, 6, 7, 8, 9])
+            self.assertEqual(report["board"], [11, 8, 22.5])
+            self.assertEqual(report["capture"]["tool_note"], "Tool 0")
+            main([*options, "--chess-len", "25"])
+            self.assertEqual(
+                json.loads((root / "calib_result.json").read_text())["board"],
+                [11, 8, 25],
+            )
 
     def test_dobot(self):
         pose = parse_pose("0,{10,20,30,1,0,90},GetPose();")
