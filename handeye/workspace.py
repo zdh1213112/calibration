@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 from scipy.spatial.transform import Rotation
 
-from .board import detect
+from .board import analyze_file, detect, view_path
 from .calibration import CalibrationCY
 from .records import write_capture
 
@@ -92,13 +92,6 @@ def pose_text(pose):
 def similar(a, b, mm, deg):
     delta = Rotation.from_euler("xyz", a[3:]).inv() * Rotation.from_euler("xyz", b[3:])
     return np.linalg.norm(a[:3] - b[:3]) < mm and np.degrees(delta.magnitude()) < deg
-
-
-def analyze_file(path, board, intrinsics):
-    image = cv2.imread(str(path))
-    if image is None:
-        raise OSError(f"无法读取 {path.name}")
-    return detect(image, board, *intrinsics)
 
 
 class CaptureWorkspace(QWidget):
@@ -165,7 +158,7 @@ class CaptureWorkspace(QWidget):
                 QLabel("参考目标"),
                 self.goal,
                 None,
-                QLabel("双击查看原图"),
+                QLabel("双击查看原图和检测图"),
                 self.omit,
             )
         )
@@ -261,8 +254,7 @@ class CaptureWorkspace(QWidget):
         self.samples.clear()
         self.excluded.clear()
         self.history.clear()
-        for task in self.analysis.values():
-            task.cancel()
+        # Queued saves still belong to the previous directory and must finish.
         self.analysis.clear()
         self.settings.setEnabled(True)
         self.next_pose = self.next_check = self.frames = 0
@@ -282,7 +274,7 @@ class CaptureWorkspace(QWidget):
 
     def stop(self):
         self.timer.stop()
-        self.work.shutdown(wait=True, cancel_futures=True)
+        self.work.shutdown(wait=True)
         self.collect_samples()
 
     def closeEvent(self, event):
@@ -473,8 +465,13 @@ class CaptureWorkspace(QWidget):
         if task.exception():
             sample["error"] = str(task.exception())
         else:
-            d = task.result()
+            d, view_error = task.result()
             sample["reprojection_rms_px"] = d.rms if d else None
+            if view_error:
+                sample["view_error"] = view_error
+                self.notice.setText(
+                    f"{index}.png 原图已保存，检测图写入失败。{view_error}"
+                )
         self.refresh_item(index)
         self.persist()
 
@@ -489,6 +486,8 @@ class CaptureWorkspace(QWidget):
             state = "检测中"
         elif "error" in sample:
             state = "检测失败"
+        elif "view_error" in sample:
+            state = "检测图未保存"
         item.setText(f"#{index:02d}\n{state}")
         if self.history.currentRow() == index:
             self.history.doItemsLayout()
@@ -496,7 +495,7 @@ class CaptureWorkspace(QWidget):
         item.setToolTip(
             pose_text(sample["pose"])
             + f"\n位姿读取 {sample['pose_read_ms']:.1f} ms\n"
-            + sample.get("error", "")
+            + sample.get("error", sample.get("view_error", ""))
         )
         self.update_selection()
         self.update_progress()
@@ -542,14 +541,26 @@ class CaptureWorkspace(QWidget):
         index = self.history.row(item)
         file = self.session.path / f"{index}.png"
         dialog = QDialog(self)
-        dialog.setWindowTitle(str(file))
         layout = QVBoxLayout(dialog)
         image = QLabel()
-        image.setPixmap(
-            QPixmap(str(file)).scaled(
-                900, 520, Qt.KeepAspectRatio, Qt.SmoothTransformation
+        view = view_path(file)
+
+        def display(annotated):
+            path = view if annotated else file
+            dialog.setWindowTitle(str(path))
+            image.setPixmap(
+                QPixmap(str(path)).scaled(
+                    900, 520, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                )
             )
-        )
+
+        if index not in self.analysis and view.is_file():
+            toggle = QCheckBox("显示棋盘格检测图")
+            toggle.toggled.connect(display)
+            toggle.setChecked(True)
+            layout.addWidget(toggle)
+        else:
+            display(False)
         layout.addWidget(image)
         layout.addWidget(QLabel(item.toolTip()))
         dialog.exec()

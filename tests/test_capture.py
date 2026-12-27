@@ -179,6 +179,8 @@ class CaptureTests(unittest.TestCase):
             self.assertIn("接近", w.motion.text())
             self.assertIn("未识别", w.history.item(i).text())
             self.assertFalse(cv2.imread(str(panel.session.path / f"{i}.png")).any())
+            view = panel.session.path / "debug_view" / f"vis_{i}.png"
+            self.assertTrue(cv2.imread(str(view)).any())
         folder = panel.session.path
         w.undo()
         record = read_capture(folder)
@@ -200,6 +202,54 @@ class CaptureTests(unittest.TestCase):
         w.poll()
         self.assertIn("至少需要", w.notice.text())
         self.assertTrue(panel.save_button.isEnabled())
+
+    def test_detection_view_matches_saved_frame_and_can_switch_to_original(self):
+        from PySide6.QtWidgets import QCheckBox, QDialog, QLabel
+
+        mode = (640, 480, 30)
+        panel = self.start([Device("D435", "001", (mode,))], mode=mode)
+        frame = np.full((480, 640, 3), 255, dtype=np.uint8)
+        for y in range(9):
+            for x in range(12):
+                if (x + y) % 2 == 0:
+                    frame[60 + y * 40 : 100 + y * 40, 80 + x * 40 : 120 + x * 40] = 0
+        panel.camera.read.return_value = frame
+        self.window.overlay.setChecked(False)
+        self.window.rotation.setCurrentIndex(1)
+        panel.save_button.click()
+        self.finish()
+        self.window.analysis[0].result(timeout=5)
+        self.window.collect_samples()
+        original = panel.session.path / "0.png"
+        view = panel.session.path / "debug_view" / "vis_0.png"
+        np.testing.assert_array_equal(cv2.imread(str(original)), frame)
+        marked = cv2.imread(str(view))
+        self.assertEqual(marked.shape, frame.shape)
+        self.assertFalse(np.array_equal(marked, frame))
+        self.assertLess(self.window.samples[0]["reprojection_rms_px"], 1)
+
+        def inspect_dialog(dialog):
+            self.assertEqual(dialog.windowTitle(), str(view))
+            label = dialog.findChild(QLabel)
+            annotated = label.pixmap().toImage()
+            dialog.findChild(QCheckBox).click()
+            self.assertEqual(dialog.windowTitle(), str(original))
+            self.assertNotEqual(label.pixmap().toImage(), annotated)
+
+        with patch.object(QDialog, "exec", inspect_dialog):
+            self.window.inspect(self.window.history.item(0))
+
+    def test_view_write_failure_keeps_pair(self):
+        panel = self.start([A])
+        with patch("handeye.board.cv2.imwrite", return_value=False):
+            panel.save_button.click()
+            self.finish()
+            self.window.analysis[0].result(timeout=3)
+            self.window.collect_samples()
+        self.assertTrue((panel.session.path / "0.png").is_file())
+        self.assertTrue((panel.session.path / "xarm_data.txt").is_file())
+        self.assertIn("检测图写入失败", self.window.notice.text())
+        self.assertIn("view_error", self.window.samples[0])
 
     def test_reconnect_clears_history_and_pending_detection(self):
         panel = self.start([A])
@@ -227,3 +277,4 @@ class CaptureTests(unittest.TestCase):
         panel.shutdown()
         self.assertEqual(read_capture(folder)["board"], [11, 8, 17.5])
         self.assertEqual(read_capture(folder)["mode"], "eye_to_hand")
+        self.assertTrue((folder / "debug_view" / "vis_0.png").is_file())

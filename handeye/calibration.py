@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .board import detect
+from .board import detect, save_view
 from .records import read_capture
 
 
@@ -172,10 +172,14 @@ class CalibrationCY:
             self.errors.append(found.rms)
             board = found.transform
             if self.debug_path:
-                self.debug_path.mkdir(parents=True, exist_ok=True)
-                found.draw(image, pattern, matrix, dist)
-                if not cv2.imwrite(str(self.debug_path / f"vis_{path.name}"), image):
-                    raise OSError("角点预览保存失败")
+                save_view(
+                    self.debug_path / f"vis_{path.name}",
+                    image,
+                    found,
+                    pattern,
+                    matrix,
+                    dist,
+                )
             yield (
                 int(path.stem),
                 self.build_end_to_base_matrix(
